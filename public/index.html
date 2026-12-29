@@ -1,0 +1,105 @@
+<!doctype html><html lang="bn"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>লুডো আড্ডা</title>
+<style>
+:root{--bg:#12443a;--panel:#0c332b;--ink:#f6f3e8;--gold:#ffc94a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Hind Siliguri','Noto Sans Bengali',sans-serif}
+main{display:flex;flex-wrap:wrap;gap:16px;justify-content:center;padding:12px}
+canvas{width:min(96vw,88vh);aspect-ratio:1;touch-action:manipulation}
+aside{width:min(96vw,320px)}h1{margin:0 0 8px;color:var(--gold)}
+input,button{font:inherit;padding:10px 14px;border-radius:8px;border:2px solid var(--gold);margin:4px 0}
+input{width:100%;background:var(--panel);color:var(--ink)}button{background:var(--gold);color:#222;font-weight:700;cursor:pointer}button:disabled{opacity:.4}
+ul{list-style:none;padding:0}li{padding:4px 8px;border-left:10px solid}li.now{background:var(--panel)}[hidden]{display:none!important}
+</style>
+<main><canvas id="cv" width="1000" height="1000" hidden></canvas>
+<aside><h1>লুডো আড্ডা</h1>
+<div id="lobby"><input id="name" placeholder="আপনার নাম" maxlength="14"><input id="code" placeholder="রুম কোড (নতুন রুমের জন্য খালি রাখুন)"><button id="join">রুমে ঢুকুন</button></div>
+<div id="game" hidden><button id="share">আমন্ত্রণ লিংক কপি করুন</button><p id="msg" aria-live="polite"></p>
+<button id="start">খেলা শুরু করুন</button><button id="roll">ছক্কা চালুন</button><button id="skip">অফলাইন খেলোয়াড় বাদ দিন</button>
+<ul id="list"></ul><button id="talk">ভয়েস চালু করুন</button><button id="mute" hidden>মাইক বন্ধ করুন</button></div></aside></main>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $=id=>document.getElementById(id),s=io(),cv=$('cv'),g=cv.getContext('2d');
+const C=['#e53935','#1e88e5','#43a047','#fdd835','#8e24aa','#fb8c00','#00acc1','#ec407a','#8d6e63','#c0ca33'];
+let st,code,ice=[],mic,hits=[],peers={};
+let token;try{token=sessionStorage.ludo}catch{}
+if(!token){token=Math.random().toString(36).slice(2)+Date.now();try{sessionStorage.ludo=token}catch{}}
+$('code').value=new URLSearchParams(location.search).get('room')||'';
+const join=()=>s.emit('join',{code:code||$('code').value.trim(),name:$('name').value.trim(),token},a=>{
+  if(a.error)return alert(a.error);code=a.code;history.replaceState(0,'','?room='+code);
+  $('lobby').hidden=true;$('game').hidden=cv.hidden=false;if(mic)voiceJoin();
+});
+$('join').onclick=join;
+s.on('connect',()=>{if(code)join()});
+s.on('disconnect',()=>{Object.keys(peers).forEach(drop)});
+s.on('ice',x=>ice=x);
+for(const e of ['start','roll','skip'])$(e).onclick=()=>s.emit(e);
+$('share').onclick=()=>navigator.clipboard?.writeText(location.href).then(()=>$('share').textContent='লিংক কপি হয়েছে').catch(()=>prompt('লিংক',location.href))??prompt('লিংক',location.href);
+s.on('state',x=>{
+  st=x;const cur=x.players[x.turn],mine=x.started&&cur?.id===s.id&&x.winners.length<x.players.length-1,host=x.host===s.id;
+  $('msg').textContent=`রুম ${x.code}। ${x.msg} ${x.started?'এখন '+cur.name+'-এর চাল':x.players.length+'/১০ জন এসেছেন'}`;
+  $('start').hidden=x.started||!host;$('start').disabled=x.players.length<2;
+  $('roll').hidden=!x.started;$('roll').disabled=!mine||x.rolled;
+  $('roll').textContent=mine&&x.rolled?`${x.dice} — গুটিতে চাপ দিন`:'ছক্কা চালুন';
+  $('skip').hidden=!(x.started&&host&&!cur.on);
+  $('list').replaceChildren(...x.players.map((p,i)=>{const li=document.createElement('li');li.style.borderColor=C[p.seat];li.className=x.started&&i===x.turn?'now':'';li.textContent=p.name+(p.id===s.id?' (আপনি)':'')+(p.on?'':' — অফলাইন');return li}));
+  draw();
+});
+function dot(x,y,r,fill,line='#333',w=2){g.beginPath();g.arc(x,y,r,0,7);g.fillStyle=fill;g.fill();g.lineWidth=w;g.strokeStyle=line;g.stroke()}
+function draw(){
+  const n=st.sectors,L=10*n,at=(a,r)=>[500+r*Math.cos(a),500+r*Math.sin(a)],ang=c=>c/L*Math.PI*2-Math.PI/2;
+  const R=390,size=Math.min(19,Math.PI*R/L-1);
+  g.clearRect(0,0,1000,1000);dot(500,500,495,'#0c332b','#ffc94a',6);
+  for(let c=0;c<L;c++){const q=c/10|0;dot(...at(ang(c),R),size,c%10===0?C[q]:'#f6f3e8');if(c%10===5){g.fillStyle='#222';g.font='24px sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText('★',...at(ang(c),R))}}
+  for(let q=0;q<n;q++){
+    for(let h=0;h<5;h++)dot(...at(ang(q*10-2),R-48-h*(n>6?42:40)),n>8?17:19,C[q]);
+    dot(...at(ang(q*10),455),34,C[q]+'66',C[q],4);
+  }
+  dot(500,500,70,'#ffc94a');
+  hits=[];const stack={};
+  st.players.forEach((p,i)=>p.t.forEach((v,k)=>{
+    const q=p.seat;let x,y;
+    if(v<0){[x,y]=at(ang(q*10),455);x+=(k%2?1:-1)*14;y+=(k>1?1:-1)*14}
+    else if(v<L-1)[x,y]=at(ang((q*10+v)%L),R);
+    else if(v<L+4)[x,y]=at(ang(q*10-2),R-48-(v-L+1)*(n>6?42:40));
+    else [x,y]=at(ang(q*10),42);
+    if(v>=0){const key=(x|0)+','+(y|0),m=stack[key]=(stack[key]||0)+1;x+=(m-1)*6;y-=(m-1)*6}
+    const can=p.id===s.id&&i===st.turn&&st.moves.includes(k);
+    dot(x,y,13,C[q],can?'#000':'#fff',can?5:3);
+    if(can){dot(x,y,20,'transparent','#ffc94a',4);hits.push({x,y,k})}
+  }));
+}
+cv.onclick=e=>{
+  const b=cv.getBoundingClientRect(),x=(e.clientX-b.left)*1000/b.width,y=(e.clientY-b.top)*1000/b.height;
+  const h=hits.map(h=>({...h,d:Math.hypot(h.x-x,h.y-y)})).sort((a,b)=>a.d-b.d)[0];
+  if(h&&h.d<45)s.emit('move',h.k);
+};
+// ভয়েস
+function drop(id){peers[id]?.pc.close();peers[id]?.audio.remove();delete peers[id]}
+function peer(id){
+  if(peers[id])return peers[id];
+  const pc=new RTCPeerConnection({iceServers:ice}),audio=document.body.appendChild(document.createElement('audio'));
+  audio.autoplay=true;
+  mic.getTracks().forEach(t=>pc.addTrack(t,mic));
+  pc.ontrack=e=>{audio.srcObject=e.streams[0];audio.play().catch(()=>addEventListener('click',()=>audio.play(),{once:true}))};
+  pc.onicecandidate=e=>e.candidate&&s.emit('signal',{to:id,data:{c:e.candidate}});
+  return peers[id]={pc,audio,q:Promise.resolve()};
+}
+const voiceJoin=()=>s.emit('voice-join',ids=>ids.forEach(async id=>{
+  const {pc}=peer(id);await pc.setLocalDescription(await pc.createOffer());
+  s.emit('signal',{to:id,data:{d:pc.localDescription}});
+}));
+s.on('signal',({from,data})=>{
+  if(!mic)return;const p=peer(from),pc=p.pc;
+  p.q=p.q.then(async()=>{
+    if(data.c)return pc.addIceCandidate(data.c);
+    await pc.setRemoteDescription(data.d);
+    if(data.d.type==='offer'){await pc.setLocalDescription(await pc.createAnswer());s.emit('signal',{to:from,data:{d:pc.localDescription}})}
+  }).catch(console.error);
+});
+s.on('voice-left',drop);
+$('talk').onclick=async()=>{
+  try{mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}
+  catch{return alert('মাইক পাওয়া যায়নি। HTTPS লিংকে খুলুন এবং মাইকের অনুমতি দিন।')}
+  $('talk').hidden=true;$('mute').hidden=false;voiceJoin();
+};
+$('mute').onclick=()=>{const t=mic.getAudioTracks()[0];t.enabled=!t.enabled;$('mute').textContent=t.enabled?'মাইক বন্ধ করুন':'মাইক চালু করুন'};
+</script></html>
