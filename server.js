@@ -5,14 +5,14 @@ const ice=[{urls:'stun:stun.l.google.com:19302'}];
 if(process.env.TURN_URL)ice.push({urls:process.env.TURN_URL,username:process.env.TURN_USER,credential:process.env.TURN_PASS});
 const rooms={};
 const sectors=r=>Math.max(4,r.players.length);
-const HOME=r=>10*sectors(r)+4;
-const cell=(r,i,p)=>(r.players[i].seat*10+p)%(10*sectors(r));
+const HOME=r=>13*sectors(r)+4;
+const cell=(r,i,p)=>(r.players[i].seat*13+p)%(13*sectors(r));
 function moves(r){
   const me=r.players[r.turn];
   return me.t.map((p,k)=>(p<0?r.dice===6:p+r.dice<=HOME(r))?k:-1).filter(k=>k>=0);
 }
 function send(r){
-  io.to(r.code).emit('state',{code:r.code,host:r.players.find(p=>p.on)?.id,over:!!r.over,cuts:r.cuts||0,started:r.started,turn:r.turn,dice:r.dice,rolled:r.rolled,winners:r.winners,msg:r.msg,sectors:sectors(r),
+  io.to(r.code).emit('state',{code:r.code,host:r.players.find(p=>p.on)?.id,over:!!r.over,cuts:r.cuts||0,homes:r.homes||0,started:r.started,turn:r.turn,dice:r.dice,rolled:r.rolled,winners:r.winners,msg:r.msg,sectors:sectors(r),
     rolls:r.rolls||0,by:r.by,face:r.face,moves:r.rolled?moves(r):[],players:r.players.map(({id,name,seat,t,on})=>({id,name,seat,t,on}))});
 }
 const pics=r=>io.to(r.code).emit('photos',r.players.map(p=>p.photo||''));
@@ -32,16 +32,16 @@ function roll(r){
 }
 function move(r,k){
   if(!moves(r).includes(k))return;
-  const i=r.turn,me=r.players[i],L=10*sectors(r);
+  const i=r.turn,me=r.players[i],L=13*sectors(r);
   me.t[k]=me.t[k]<0?0:me.t[k]+r.dice;
   let bonus=r.dice===6;const p=me.t[k];
   if(p<L-1){
     const c=cell(r,i,p);
-    if(c%10!==0&&c%10!==5)r.players.forEach((o,j)=>{
+    if(c%13!==0&&c%13!==8)r.players.forEach((o,j)=>{
       if(j!==i&&o.on)o.t.forEach((q,x)=>{if(q>=0&&q<L-1&&cell(r,j,q)===c){o.t[x]=-1;bonus=true;r.cuts=(r.cuts||0)+1;r.msg=`${me.name} কাটলেন ${o.name}-এর গুটি`;}});
     });
   }
-  if(p===HOME(r))bonus=true;
+  if(p===HOME(r)){bonus=true;r.homes=(r.homes||0)+1;}
   if(me.t.every(q=>q===HOME(r))){
     r.winners.push(i);r.msg=`${me.name} ${r.winners.length} নম্বর হলেন`;bonus=false;
     if(r.players.filter((o,j)=>o.on&&!r.winners.includes(j)).length<=1){r.over=true;r.msg='খেলা শেষ';r.rolled=false;return;}
@@ -73,6 +73,11 @@ io.on('connection',s=>{
   s.on('move',k=>{if(myTurn()&&r.rolled){move(r,k);send(r);}});
   s.on('skip',()=>{if(r&&r.started&&!r.over&&r.players[0]===me&&!r.players[r.turn].on){next(r);send(r);}});
   // voice: শুধু সংযোগের তথ্য আদান-প্রদান; শব্দ সরাসরি ফোন থেকে ফোনে যায়
+  s.on('restart',()=>{
+    if(!r||!r.over||r.players.find(p=>p.on)!==me)return;
+    r.players=r.players.filter(p=>p.on);r.players.forEach((p,i)=>{p.seat=i;p.t=[-1,-1,-1,-1];});
+    Object.assign(r,{started:false,over:false,rolled:false,turn:0,winners:[],sixes:0,msg:'নতুন খেলা'});pics(r);send(r);
+  });
   const voice=()=>r.code+':voice';
   s.on('voice-join',async ack=>{
     if(!r||typeof ack!=='function')return;
